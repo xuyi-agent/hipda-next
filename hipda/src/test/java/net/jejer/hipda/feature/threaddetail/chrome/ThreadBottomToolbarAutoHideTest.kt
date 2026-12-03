@@ -1197,9 +1197,17 @@ class ThreadBottomToolbarAutoHideTest {
         val baseTop = findToolbarGlassNode().positionInRoot.y
         val scroll200Px = with(density) { 200.dp.toPx() }
 
-        // 1. 键盘模式下先聚焦工具条「回复」按钮，再下滚完全隐藏 -> 焦点立即释放，按 Enter 不得触发 onReplyClick
+        // 1. 键盘模式下先验证可见顶栏「返回」按钮可聚焦并响应 Key.Enter，再聚焦底部工具条「回复」按钮
         runOnIdle { requireNotNull(inputModeManager).requestInputMode(InputMode.Keyboard) }
         waitForIdle()
+        onNodeWithContentDescription("返回").requestFocus()
+        waitForIdle()
+        onNodeWithContentDescription("返回").assertIsFocused()
+        val backClicksBefore = backClicks
+        onRoot().performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals("Key.Enter 应真实激活聚焦中的可见「返回」按钮（证明按键派发有效）", backClicksBefore + 1, backClicks)
+
         onNodeWithText("回复").requestFocus()
         waitForIdle()
         onNodeWithText("回复").assertIsFocused()
@@ -1216,24 +1224,17 @@ class ThreadBottomToolbarAutoHideTest {
         assertEquals("工具条完全隐藏时「回复」节点不得留在无障碍语义树", 0, onAllNodesWithText("回复").fetchSemanticsNodes().size)
         assertEquals("工具条完全隐藏时「收藏」节点不得留在无障碍语义树", 0, onAllNodesWithContentDescription("收藏").fetchSemanticsNodes().size)
         assertEquals("工具条完全隐藏时「更多」节点不得留在无障碍语义树", 0, onAllNodesWithContentDescription("更多").fetchSemanticsNodes().size)
+        assertEquals("顶栏完全隐藏时「返回」节点不得留在无障碍语义树", 0, onAllNodesWithContentDescription("返回").fetchSemanticsNodes().size)
+        assertEquals("顶栏完全隐藏时帖子标题不得留在无障碍语义树", 0, onAllNodesWithText("无障碍与 TalkBack 验收").fetchSemanticsNodes().size)
 
-        // 若焦点隔离失效、焦点停留在被 clearAndSetSemantics 遮蔽的离屏「回复」按钮上，此处 Enter 会直接触发 replyClicks++
+        // 若焦点隔离失效、焦点停留在被 clearAndSetSemantics 遮蔽的离屏按钮上，此处 Enter 会直接触发回调
+        val backClicksWhileHidden = backClicks
         onRoot().performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("工具条完全隐藏后立即按 Enter 不得触发回复回调", 0, replyClicks)
+        assertEquals("顶栏完全隐藏后立即按 Enter 不得触发返回回调", backClicksWhileHidden, backClicks)
         assertEquals("工具条完全隐藏后立即按 Enter 不得触发收藏回调", 0, favoriteRepo.mutationCount)
         assertEquals("工具条完全隐藏后立即按 Enter 不得展开跳页条", 0, onAllNodesWithText("顶楼").fetchSemanticsNodes().size)
-
-        // 先聚焦与工具条紧邻的可见顶栏「返回」按钮（不触发列表滚动，工具条保持完全隐藏），验证 Key.Enter 可真实激活可见按钮
-        runOnIdle { requireNotNull(inputModeManager).requestInputMode(InputMode.Keyboard) }
-        onNodeWithContentDescription("返回").requestFocus()
-        waitForIdle()
-        onNodeWithContentDescription("返回").assertIsFocused()
-        assertTrue("聚焦可见顶栏「返回」时工具条仍应完全隐藏", findToolbarGlassNode().positionInRoot.y >= rootBottom - 1f)
-        val backClicksBefore = backClicks
-        onRoot().performKeyInput { pressKey(Key.Enter) }
-        waitForIdle()
-        assertEquals("Key.Enter 应真实激活聚焦中的可见「返回」按钮（证明按键派发有效）", backClicksBefore + 1, backClicks)
 
         // 聚焦可视区最底端楼层作者按钮（视觉上紧邻隐藏中的底部工具条上方），再单步 moveFocus(Next)：
         // 若无焦点隔离，焦点会直接落入下方被 clearAndSetSemantics 隐藏的工具条（focused 为空且按 Enter 触发隐藏工具条回调）
@@ -1284,11 +1285,13 @@ class ThreadBottomToolbarAutoHideTest {
             assertTrue("重新下滚 200dp 后工具条应处于完全隐藏态", findToolbarGlassNode().positionInRoot.y >= rootBottom - 1f)
         }
 
-        // 2. 开启 TalkBack（TouchExplorationEnabled）-> 工具条立即常显且向下滚动 200dp 不再隐藏
+        // 2. 开启 TalkBack（TouchExplorationEnabled）-> 顶栏与工具条立即常显且向下滚动 200dp 不再隐藏
         runOnUiThread { shadowAm.setTouchExplorationEnabled(true) }
         waitForIdle()
         assertEquals("开启 TalkBack 后隐藏中的工具条应立即恢复可见", baseTop, findToolbarGlassNode().positionInRoot.y, 2f)
         onNodeWithText("回复").assertIsDisplayed()
+        onNodeWithText("无障碍与 TalkBack 验收").assertIsDisplayed()
+        onNodeWithContentDescription("返回").assertIsDisplayed()
 
         onRoot().performTouchInput {
             down(center)
@@ -1300,8 +1303,74 @@ class ThreadBottomToolbarAutoHideTest {
         waitForIdle()
         assertEquals("TalkBack 开启时向下滚动工具条必须常显不隐藏", baseTop, findToolbarGlassNode().positionInRoot.y, 2f)
         onNodeWithText("回复").assertIsDisplayed()
+        onNodeWithText("无障碍与 TalkBack 验收").assertIsDisplayed()
+        onNodeWithContentDescription("返回").assertIsDisplayed()
 
         shadowAm.setTouchExplorationEnabled(false)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun threadDetailTopBar_hidesOnScrollUp_showsOnScrollDown_withZeroTopPaddingDiff() = withAnimatorDurationScale(1f) {
+        val repo = AutoHideFakeRepository(floorsPerPage = 25, totalPages = 1)
+        val vm = ThreadDetailViewModel(repo, createIdleGateway(), authRepository = null)
+        var listState: LazyListState? = null
+        var touchSlop = 0f
+
+        setContent {
+            touchSlop = LocalViewConfiguration.current.touchSlop
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                ProvideGlassEnvironment(state = GlassEnvironmentState.RefractionAndBlur) {
+                    val state = rememberLazyListState()
+                    listState = state
+                    ThreadDetailPane(
+                        args = ThreadNavArgs(tid = "3399", title = "帖子标题随滚动隐显验收"),
+                        chromeSpec = DetailChromeSpec(showBack = true),
+                        onBack = {},
+                        onOpenLogin = {},
+                        listState = state,
+                        viewModel = vm,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+
+        val lazyState = requireNotNull(listState)
+        val initialTopPaddingPx = lazyState.layoutInfo.beforeContentPadding
+        onNodeWithText("帖子标题随滚动隐显验收").assertIsDisplayed()
+        onNodeWithContentDescription("返回").assertIsDisplayed()
+
+        val scroll200Px = with(density) { 200.dp.toPx() }
+        // 手指上滑（列表向下滚动）隐藏帖子标题栏，且 contentPadding(top) 不变
+        onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -touchSlop))
+            moveBy(Offset(0f, -scroll200Px))
+            advanceEventTime(200L)
+            moveBy(Offset.Zero)
+            up()
+        }
+        waitForIdle()
+
+        assertEquals("上滑隐藏后帖子标题应从无障碍树隐藏", 0, onAllNodesWithText("帖子标题随滚动隐显验收").fetchSemanticsNodes().size)
+        assertEquals("上滑隐藏后返回按钮应从无障碍树隐藏", 0, onAllNodesWithContentDescription("返回").fetchSemanticsNodes().size)
+        assertEquals("隐藏顶栏不得改变 LazyColumn beforeContentPadding", initialTopPaddingPx, lazyState.layoutInfo.beforeContentPadding)
+
+        // 手指下滑（列表向上滚动）重新显示帖子标题栏
+        onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(0f, touchSlop))
+            moveBy(Offset(0f, scroll200Px))
+            advanceEventTime(200L)
+            moveBy(Offset.Zero)
+            up()
+        }
+        waitForIdle()
+
+        onNodeWithText("帖子标题随滚动隐显验收").assertIsDisplayed()
+        onNodeWithContentDescription("返回").assertIsDisplayed()
+        assertEquals("重新显示顶栏不得改变 LazyColumn beforeContentPadding", initialTopPaddingPx, lazyState.layoutInfo.beforeContentPadding)
     }
 
     @Test

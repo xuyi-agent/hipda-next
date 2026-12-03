@@ -851,7 +851,7 @@ class ForumSidebarSwitchTest {
         val expandedFirstRowTop = onNodeWithText("测试帖子标题 1001").fetchSemanticsNode().boundsInRoot.top
         val initialMenuTop = onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
 
-        // 1. 在版块 A 下滑滚至中段：U31 侧边栏模式顶栏不收起，菜单按钮始终可见且位移不变
+        // 1. 在版块 A 下滑滚至中段：侧边栏模式顶栏随滚动收起隐藏
         repeat(3) {
             onNode(verticalScrollMatcher()).performTouchInput {
                 down(Offset(width * 0.5f, height * 0.80f))
@@ -865,10 +865,23 @@ class ForumSidebarSwitchTest {
         }
         val scrollOnA = readVerticalScrollValue()
         assertTrue("版块 A 应已滚离顶部，实际=$scrollOnA", scrollOnA > 200f)
-        val afterScrollMenuTop = onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
-        assertEquals("侧边栏模式向下滚动后顶栏菜单按钮不得上移收起", initialMenuTop, afterScrollMenuTop, 0.5f)
+        assertEquals("侧边栏模式向下滚动后顶栏菜单按钮应随顶栏隐藏", 0, onAllNodesWithContentDescription("展开侧栏，7 条未读").fetchSemanticsNodes().size)
 
-        // 2. 经侧栏浮层切至未访问版块 B：顶栏保持固定且 B 首行位于顶栏正下方
+        // 向上轻拖后顶栏重新展开，菜单按钮恢复可见且回到原位
+        onNode(verticalScrollMatcher()).performTouchInput {
+            down(Offset(width * 0.5f, height * 0.40f))
+            moveBy(Offset(0f, touchSlop))
+            moveBy(Offset(0f, titleRowHeightPx + 40f), delayMillis = 80L)
+            advanceEventTime(200L)
+            moveBy(Offset.Zero)
+            up()
+        }
+        waitForIdle()
+        val scrollOnAAfterReveal = readVerticalScrollValue()
+        val afterRevealMenuTop = onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        assertEquals("向上拖动后顶栏菜单按钮应恢复到原位", initialMenuTop, afterRevealMenuTop, 1.5f)
+
+        // 2. 经侧栏浮层切至未访问版块 B：顶栏展开且 B 首行位于顶栏正下方
         onNodeWithContentDescription("展开侧栏，7 条未读").performClick()
         waitForIdle()
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(6))).performClick()
@@ -876,7 +889,7 @@ class ForumSidebarSwitchTest {
         assertEquals(ForumListSource.Forum(6), harness.hostViewModel.state.value.activeForumSource)
         onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed()
         val firstRowOnBTop = onNodeWithText("测试帖子标题 6001").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
-        assertEquals("切入未访问版块 B 时首行应紧贴固定顶栏下方", expandedFirstRowTop, firstRowOnBTop, 3f)
+        assertEquals("切入未访问版块 B 时首行应紧贴展开顶栏下方", expandedFirstRowTop, firstRowOnBTop, 3f)
 
         // 3. 切回 A：A 必须恢复原滚动位且顶栏菜单按钮保持可见
         onNodeWithContentDescription("展开侧栏，7 条未读").performClick()
@@ -884,7 +897,7 @@ class ForumSidebarSwitchTest {
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(2))).performClick()
         waitForIdle()
         assertEquals(ForumListSource.Forum(2), harness.hostViewModel.state.value.activeForumSource)
-        assertEquals("切回版块 A 必须保留其滚动位置", scrollOnA, readVerticalScrollValue(), 3f)
+        assertEquals("切回版块 A 必须保留其滚动位置", scrollOnAAfterReveal, readVerticalScrollValue(), 3f)
         onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed()
     }
 
@@ -916,7 +929,7 @@ class ForumSidebarSwitchTest {
         val initialMenuBounds = onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         onNodeWithContentDescription("发新帖").assertIsDisplayed()
 
-        // 下滚列表：U31 侧边栏模式顶栏不收起，0.5dp 滚动态底线照常出现在顶栏底边
+        // 下滚列表：侧边栏模式顶栏随滚动收起隐藏，0.5dp 滚动态底线停在状态栏底边
         val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
         onNode(verticalScrollMatcher()).performTouchInput {
             down(center)
@@ -928,8 +941,23 @@ class ForumSidebarSwitchTest {
         }
         waitForIdle()
 
+        assertEquals("侧边栏模式向下滚动后顶栏菜单按钮应从无障碍树隐藏", 0, onAllNodesWithContentDescription("展开侧栏，7 条未读").fetchSemanticsNodes().size)
+        assertEquals("侧边栏模式向下滚动后发新帖按钮应从无障碍树隐藏", 0, onAllNodesWithContentDescription("发新帖").fetchSemanticsNodes().size)
+        assertEquals("侧边栏模式向下滚动后更多按钮应从无障碍树隐藏", 0, onAllNodesWithContentDescription("更多").fetchSemanticsNodes().size)
+
+        // 向上轻拖后顶栏重新展开，按钮恢复可见且 0.5dp 底线在顶栏底边可见
+        onNode(verticalScrollMatcher()).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, touchSlop))
+            moveBy(Offset(0f, titleRowHeightPx + 40f))
+            advanceEventTime(200L)
+            moveBy(Offset.Zero)
+            up()
+        }
+        waitForIdle()
+
         val afterMenuBounds = onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertEquals("侧边栏模式滚动后顶栏不得收起位移", initialMenuBounds.top, afterMenuBounds.top, 0.5f)
+        assertEquals("向上拖动后顶栏应恢复原位", initialMenuBounds.top, afterMenuBounds.top, 1.5f)
         onNodeWithContentDescription("发新帖").assertIsDisplayed()
         onNodeWithContentDescription("更多").assertIsDisplayed()
 
@@ -945,7 +973,7 @@ class ForumSidebarSwitchTest {
             abs(android.graphics.Color.blue(pDiv) - android.graphics.Color.blue(pAbove)),
         )
         assertTrue(
-            "SIDEBAR 模式滚动后，0.5dp 滚动态底线必须在顶栏底边可见（y=$yDivider, maxDelta=$maxDelta 应 >= 8）",
+            "SIDEBAR 模式滚动展开后，0.5dp 滚动态底线必须在顶栏底边可见（y=$yDivider, maxDelta=$maxDelta 应 >= 8）",
             maxDelta >= 8,
         )
     }

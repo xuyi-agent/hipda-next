@@ -3,6 +3,7 @@ package net.jejer.hipda.feature.threaddetail
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -11,20 +12,31 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -39,6 +51,7 @@ import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.topbar.hiTopBarTapToScrollTop
+import net.jejer.hipda.ui.shell.ScrollHideBarController
 
 /** 帖子详情透明顶栏固定高度（不含状态栏内边距），与 `FORUM_TOP_BAR_TITLE_ROW_HEIGHT` 严格对齐 48dp。 */
 internal val ThreadDetailTopBarHeight: Dp = 48.dp
@@ -59,63 +72,94 @@ internal fun ThreadDetailTopBar(
     @Suppress("UNUSED_PARAMETER") onToggleAuthorOnly: () -> Unit = {},
     modifier: Modifier = Modifier,
     onScrollToTop: (() -> Unit)? = null,
+    scrollController: ScrollHideBarController? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val glassRevealState = animateFloatAsState(if (isScrolledState.value) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarGlass")
     val surfaceColor = cs.surface
     val dividerColor = cs.outlineVariant
+    val focusManager = LocalFocusManager.current
+    var topBarHasFocus by remember { mutableStateOf(false) }
+    val isFullyHidden by remember(scrollController) { derivedStateOf { scrollController?.isFullyHidden == true } }
+    LaunchedEffect(isFullyHidden) { if (isFullyHidden && topBarHasFocus) focusManager.clearFocus() }
 
-    HiGlassSurface(
-        state = glassState,
-        modifier = modifier.fillMaxWidth(),
-        shape = RectangleShape,
-        floating = false,
-        style = HiGlassStyle.TopBar,
-        contentAlignment = Alignment.TopStart,
-    ) {
-        HiCappedFontScale {
+    Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
+        HiGlassSurface(
+            state = glassState,
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer { translationY = -(scrollController?.hiddenOffsetPx ?: 0f) },
+            shape = RectangleShape,
+            floating = false,
+            style = HiGlassStyle.TopBar,
+            contentAlignment = Alignment.TopStart,
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .drawBehind {
                         val reveal = glassRevealState.value.coerceIn(0f, 1f)
                         if (reveal < 0.999f) drawRect(surfaceColor.copy(alpha = 1f - reveal))
                         if (reveal > 0.001f) 0.5.dp.toPx().let { h ->
                             drawRect(dividerColor.copy(alpha = dividerColor.alpha * reveal), Offset(0f, size.height - h), Size(size.width, h))
                         }
-                    }
-                    .windowInsetsPadding(WindowInsets.hiTopSafeBar),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(ThreadDetailTopBarHeight)
-                        .padding(
-                            start = if (chromeSpec.showBack) 4.dp else 16.dp,
-                            end = if (chromeSpec.fullScreenState != null) 4.dp else 16.dp,
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (chromeSpec.showBack) {
-                        TopBarActionButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_action_back), false, onBack)
-                    }
-                    Box(
+                    },
+            )
+        }
+        Column(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
+            Box(Modifier.fillMaxWidth().clipToBounds()) {
+                HiCappedFontScale {
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .then(if (onScrollToTop != null) Modifier.hiTopBarTapToScrollTop(onScrollToTop, enabled = isScrolledState.value) else Modifier)
-                            .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (chromeSpec.fullScreenState != null) 8.dp else 0.dp),
-                        contentAlignment = Alignment.CenterStart,
+                            .fillMaxWidth()
+                            .height(ThreadDetailTopBarHeight)
+                            .onFocusChanged { topBarHasFocus = it.hasFocus }
+                            .focusProperties {
+                                val hidden = scrollController?.isFullyHidden == true
+                                canFocus = !hidden
+                                onEnter = { if (hidden) cancelFocusChange() }
+                            }
+                            .focusGroup()
+                            .then(if (isFullyHidden) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
+                            .graphicsLayer {
+                                translationY = -(scrollController?.hiddenOffsetPx ?: 0f)
+                                alpha = (1f - (scrollController?.hiddenFraction ?: 0f)).coerceIn(0f, 1f)
+                            }
+                            .padding(
+                                start = if (chromeSpec.showBack) 4.dp else 16.dp,
+                                end = if (chromeSpec.fullScreenState != null) 4.dp else 16.dp,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    chromeSpec.fullScreenState?.let { fs ->
-                        TopBarActionButton(
-                            icon = if (fs.isFullScreen) TopBarVectorIcons.ShowList else TopBarVectorIcons.HideList,
-                            contentDescription = stringResource(if (fs.isFullScreen) R.string.shell_detail_show_list else R.string.shell_detail_fullscreen),
-                            active = fs.isFullScreen,
-                            onClick = fs.onToggle,
-                        )
+                        if (chromeSpec.showBack) {
+                            TopBarActionButton(
+                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.common_action_back),
+                                active = false,
+                                enabled = !isFullyHidden,
+                                onClick = onBack,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .then(if (onScrollToTop != null) Modifier.hiTopBarTapToScrollTop(onScrollToTop, enabled = !isFullyHidden && isScrolledState.value) else Modifier)
+                                .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (chromeSpec.fullScreenState != null) 8.dp else 0.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        chromeSpec.fullScreenState?.let { fs ->
+                            TopBarActionButton(
+                                icon = if (fs.isFullScreen) TopBarVectorIcons.ShowList else TopBarVectorIcons.HideList,
+                                contentDescription = stringResource(if (fs.isFullScreen) R.string.shell_detail_show_list else R.string.shell_detail_fullscreen),
+                                active = fs.isFullScreen,
+                                enabled = !isFullyHidden,
+                                onClick = fs.onToggle,
+                            )
+                        }
                     }
                 }
             }
@@ -129,6 +173,7 @@ private fun TopBarActionButton(
     contentDescription: String,
     active: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
@@ -137,7 +182,7 @@ private fun TopBarActionButton(
             .size(48.dp)
             .hiPressScale(interaction)
             .clip(HiShapeTokens.Full)
-            .clickable(interaction, LocalIndication.current, role = Role.Button, onClick = onClick),
+            .clickable(interaction, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = if (active) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))

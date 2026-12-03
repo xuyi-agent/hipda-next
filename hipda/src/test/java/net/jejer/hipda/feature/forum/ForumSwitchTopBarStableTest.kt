@@ -138,18 +138,18 @@ class ForumSwitchTopBarStableTest {
             }
             waitForIdle()
 
-            val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+            val totalCollapseHeightPx = with(density) { (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + FORUM_TAB_ROW_HEIGHT).toPx() }
             val expandedTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
             val baselineFirstRowY = onNodeWithText("版块2 帖子 1").fetchSemanticsNode().positionInRoot.y
             val baselineRowInsetPx = baselineFirstRowY - expandedTabBounds.bottom
-            val expectedCollapsedTabTop = expandedTabBounds.top - titleRowHeightPx
-            val expectedCollapsedTabBottom = expandedTabBounds.bottom - titleRowHeightPx
+            val expectedCollapsedTabTop = expandedTabBounds.top - totalCollapseHeightPx
+            val expectedCollapsedTabBottom = expandedTabBounds.bottom - totalCollapseHeightPx
 
-            // 向下滚动版块 A 使上行完全收起
+            // 向下滚动版块 A 使顶栏与版块标签行完全收起
             onNode(verticalScrollMatcher()).performTouchInput {
                 down(center)
                 moveBy(Offset(0f, -touchSlop))
-                moveBy(Offset(0f, -(titleRowHeightPx + 140f)))
+                moveBy(Offset(0f, -(totalCollapseHeightPx + 140f)))
                 advanceEventTime(200L)
                 moveBy(Offset.Zero)
                 up()
@@ -272,9 +272,9 @@ class ForumSwitchTopBarStableTest {
         }
         waitForIdle()
 
-        val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+        val totalCollapseHeightPx = with(density) { (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + FORUM_TAB_ROW_HEIGHT).toPx() }
         val expandedTabTop = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top
-        val expectedCollapsedTabTop = expandedTabTop - titleRowHeightPx
+        val expectedCollapsedTabTop = expandedTabTop - totalCollapseHeightPx
 
         // 将版块 A 向下滚动至第 10 项附近（同时完全收起上行）
         repeat(4) {
@@ -328,15 +328,15 @@ class ForumSwitchTopBarStableTest {
         }
         waitForIdle()
 
-        val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+        val totalCollapseHeightPx = with(density) { (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + FORUM_TAB_ROW_HEIGHT).toPx() }
         val expandedTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
         val baselineRowInsetPx = onNodeWithText("版块2 帖子 1").fetchSemanticsNode().boundsInRoot.top - expandedTabBounds.bottom
-        val expectedCollapsedTabTop = expandedTabBounds.top - titleRowHeightPx
+        val expectedCollapsedTabTop = expandedTabBounds.top - totalCollapseHeightPx
 
         onNode(verticalScrollMatcher()).performTouchInput {
             down(center)
             moveBy(Offset(0f, -touchSlop))
-            moveBy(Offset(0f, -(titleRowHeightPx + 140f)))
+            moveBy(Offset(0f, -(totalCollapseHeightPx + 140f)))
             advanceEventTime(200L)
             moveBy(Offset.Zero)
             up()
@@ -344,19 +344,19 @@ class ForumSwitchTopBarStableTest {
         waitForIdle()
         assertEquals(expectedCollapsedTabTop, onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
 
-        // 逐帧点击「Buy & Sell」标签，验证首帧即无空条且上行保持收起
+        // 逐帧切到「Buy & Sell」，验证首帧即无空条且顶栏保持收起
         var sawBFirstFrame = false
         mainClock.autoAdvance = false
         try {
-            onNode(tabMatcher("Buy & Sell")).performClick()
+            runOnIdle { harness.hostViewModel.selectForumSource(ForumListSource.Forum(6)) }
             repeat(15) { frame ->
                 mainClock.advanceTimeByFrame()
                 val tabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
-                assertEquals("标签点击第 $frame 帧上行必须保持收起", expectedCollapsedTabTop, tabBounds.top, 1.5f)
+                assertEquals("切版块第 $frame 帧顶栏必须保持收起", expectedCollapsedTabTop, tabBounds.top, 1.5f)
                 onAllNodesWithText("版块6 帖子 1").fetchSemanticsNodes().firstOrNull()?.let { bFirst ->
                     sawBFirstFrame = true
                     assertEquals(
-                        "标签点击第 $frame 帧第一条帖子必须紧贴标签行底边无空条",
+                        "切版块第 $frame 帧第一条帖子必须紧贴收起后顶栏底边无空条",
                         tabBounds.bottom + baselineRowInsetPx,
                         bFirst.boundsInRoot.top,
                         2f,
@@ -368,7 +368,7 @@ class ForumSwitchTopBarStableTest {
         }
         waitForIdle()
 
-        assertTrue("标签点击后应捕获到版块 B 首帧", sawBFirstFrame)
+        assertTrue("切版块后应捕获到版块 B 首帧", sawBFirstFrame)
         assertEquals(ForumListSource.Forum(6), harness.hostViewModel.state.value.activeForumSource)
         val settledTab = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
         assertEquals(expectedCollapsedTabTop, settledTab.top, 2f)
@@ -379,7 +379,7 @@ class ForumSwitchTopBarStableTest {
         )
     }
 
-    /** 验收 5：在验收 1 结束状态（收起态切至版块 B 且已对齐）下向上拖动少量距离 → 上行重新展开、标签行回到原位。 */
+    /** 验收 5：在验收 1 结束状态（收起态切至版块 B 且已对齐）下向上拖动少量距离 → 顶栏与标签行重新展开回到原位。 */
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun afterCollapsedSwitchToForumB_smallUpwardDragReExpandsTopBar() = withAnimatorDurationScale(1f) {
@@ -392,16 +392,16 @@ class ForumSwitchTopBarStableTest {
         }
         waitForIdle()
 
-        val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+        val totalCollapseHeightPx = with(density) { (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + FORUM_TAB_ROW_HEIGHT).toPx() }
         val expandedTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
         val baselineRowInsetPx = onNodeWithText("版块2 帖子 1").fetchSemanticsNode().boundsInRoot.top - expandedTabBounds.bottom
-        val expectedCollapsedTabTop = expandedTabBounds.top - titleRowHeightPx
+        val expectedCollapsedTabTop = expandedTabBounds.top - totalCollapseHeightPx
 
-        // 1. A 下滑完全收起上行
+        // 1. A 下滑完全收起顶栏
         onNode(verticalScrollMatcher()).performTouchInput {
             down(center)
             moveBy(Offset(0f, -touchSlop))
-            moveBy(Offset(0f, -(titleRowHeightPx + 140f)))
+            moveBy(Offset(0f, -(totalCollapseHeightPx + 140f)))
             advanceEventTime(200L)
             moveBy(Offset.Zero)
             up()
@@ -423,11 +423,11 @@ class ForumSwitchTopBarStableTest {
             2f,
         )
 
-        // 3. 在 B 上向下拖动（列表向上滚动少量距离）：上行重新展开，标签行回到原位，发新帖按钮恢复可见
+        // 3. 在 B 上向下拖动（列表向上滚动少量距离）：顶栏与标签行重新展开回到原位，发新帖按钮恢复可见
         onNode(verticalScrollMatcher()).performTouchInput {
             down(center)
             moveBy(Offset(0f, touchSlop))
-            moveBy(Offset(0f, titleRowHeightPx + 40f))
+            moveBy(Offset(0f, totalCollapseHeightPx + 40f))
             advanceEventTime(200L)
             moveBy(Offset.Zero)
             up()
@@ -435,7 +435,7 @@ class ForumSwitchTopBarStableTest {
         waitForIdle()
 
         val reExpandedTab = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
-        assertEquals("向上拖动少量距离后上行应重新展开、标签行回到原位", expandedTabBounds.top, reExpandedTab.top, 2f)
+        assertEquals("向上拖动少量距离后顶栏与标签行应重新展开回到原位", expandedTabBounds.top, reExpandedTab.top, 2f)
         onNodeWithContentDescription("发新帖").assertIsDisplayed()
         assertEquals(
             "重新展开后版块 B 第一条帖子应紧贴展开态标签行底边",
@@ -445,7 +445,7 @@ class ForumSwitchTopBarStableTest {
         )
     }
 
-    /** 补充规格 2（部分收起态）：上行处于部分收起（0 < c < 上行高度）时切到顶部版块 B，B 首帧直接对齐至 `(0, c)`，不留空条。 */
+    /** 补充规格 2（部分收起态）：顶栏处于部分收起（0 < c < 总可收起高度）时切到顶部版块 B，B 首帧直接对齐至 `(0, c)`，不留空条。 */
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun partialCollapseSwitch_alignsFirstItemToExactPartialOffsetWithoutGap() = withAnimatorDurationScale(1f) {
@@ -458,23 +458,23 @@ class ForumSwitchTopBarStableTest {
         }
         waitForIdle()
 
-        val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+        val totalCollapseHeightPx = with(density) { (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + FORUM_TAB_ROW_HEIGHT).toPx() }
         val expandedTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
         val baselineRowInsetPx = onNodeWithText("版块2 帖子 1").fetchSemanticsNode().boundsInRoot.top - expandedTabBounds.bottom
 
-        // 按住向下拖约 60% 上行高度（手指不抬起，停留在部分收起态），再经 selectForumSource 切到未访问的 B
+        // 按住向下拖约 60% 总可收起高度（手指不抬起，停留在部分收起态），再经 selectForumSource 切到未访问的 B
         onNode(verticalScrollMatcher()).performTouchInput {
             down(pointerId = 0, center)
             moveBy(pointerId = 0, Offset(0f, -touchSlop))
-            moveBy(pointerId = 0, Offset(0f, -(titleRowHeightPx * 0.60f)))
+            moveBy(pointerId = 0, Offset(0f, -(totalCollapseHeightPx * 0.60f)))
         }
         waitForIdle()
 
         val partialTabBefore = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
         val partialCollapsePx = expandedTabBounds.top - partialTabBefore.top
         assertTrue(
-            "应处于部分收起态（0 < c < $titleRowHeightPx，实际=$partialCollapsePx）",
-            partialCollapsePx > titleRowHeightPx * 0.35f && partialCollapsePx < titleRowHeightPx * 0.85f,
+            "应处于部分收起态（0 < c < $totalCollapseHeightPx，实际=$partialCollapsePx）",
+            partialCollapsePx > totalCollapseHeightPx * 0.35f && partialCollapsePx < totalCollapseHeightPx * 0.85f,
         )
 
         var sawBOnFirstFrame = false
@@ -658,15 +658,15 @@ class ForumSwitchTopBarStableTest {
             }
             waitForIdle()
 
-            val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+            val totalCollapseHeightPx = with(density) { (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + FORUM_TAB_ROW_HEIGHT).toPx() }
             val expandedTabTop = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top
 
-            // 把 A 滚到接近底部；若对照组要求展开上行，再略微向下轻拖重新展开上行（仍在 A 下半段）
+            // 把 A 滚到接近底部；若对照组要求展开顶栏，再向下轻拖重新展开顶栏（仍在 A 下半段）
             touchDragVerticalOnList(deltaY = -420f, steps = 10)
             waitForIdle()
             scrollFirstListBy(4500f)
             if (!collapseTopBarOnA) {
-                touchDragVerticalOnList(deltaY = 140f, steps = 6, stopFling = true)
+                touchDragVerticalOnList(deltaY = 240f, steps = 6, stopFling = true)
                 waitForIdle()
             }
             mainClock.advanceTimeBy(500L)
@@ -723,8 +723,8 @@ class ForumSwitchTopBarStableTest {
 
             if (verifyManualDragLoadsPage2) {
                 val scrollBeforeDrag = readVerticalScrollValue()
-                // 用户真实向下拖动（手指上滑）超过上行高度，跨过初始顶部守卫触发第 2 页自动续载
-                touchDragVerticalOnList(deltaY = -(titleRowHeightPx + 160f), steps = 10, stopFling = true)
+                // 用户真实向下拖动（手指上滑）超过顶栏高度，跨过初始顶部守卫触发第 2 页自动续载
+                touchDragVerticalOnList(deltaY = -(totalCollapseHeightPx + 160f), steps = 10, stopFling = true)
                 waitForIdle()
                 waitUntil(timeoutMillis = 5_000L) {
                     ShadowLooper.idleMainLooper()

@@ -50,6 +50,7 @@ private const val FORUM_PREFETCH_THRESHOLD: Int = 4
 private data class ForumPrefetchTick(
     val state: ForumUiState,
     val pos: Pair<Int, Int>,
+    val firstItemZeroOffset: Int?,
     val lastVisible: Int?,
     val canScrollForward: Boolean,
 )
@@ -74,7 +75,10 @@ fun ForumPane(
     onNewThreadClick: () -> Unit = {},
     onManageForumsClick: () -> Unit = {},
     viewModel: ForumViewModel = viewModel(),
-    topBarScrollState: ForumTopBarScrollState = rememberForumTopBarScrollState(collapsible = chromeSpec.showForumTabs),
+    topBarScrollState: ForumTopBarScrollState = rememberForumTopBarScrollState(
+        collapsible = true,
+        includeForumTabs = chromeSpec.showForumTabs,
+    ),
     reselectCommands: Flow<ForumReselectCommand> = emptyFlow(),
 ) {
     LaunchedEffect(source) { viewModel.bindSource(source) }
@@ -219,13 +223,15 @@ fun ForumPane(
                         var pausedAnchor: Pair<Int, Int>? = null
                         var lastTriggeredCount: Int? = null
                         snapshotFlow {
+                            val visibleItems = listState.layoutInfo.visibleItemsInfo
                             ForumPrefetchTick(
                                 state = latestUiState,
                                 pos = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset,
-                                lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                                firstItemZeroOffset = visibleItems.firstOrNull { it.index == 0 }?.offset,
+                                lastVisible = visibleItems.lastOrNull()?.index,
                                 canScrollForward = listState.canScrollForward,
                             )
-                        }.collect { (s, pos, lastVisible, canScrollForward) ->
+                        }.collect { (s, pos, firstItemZeroOffset, lastVisible, canScrollForward) ->
                             if (!s.autoLoadMorePaused) {
                                 pausedAnchor = null
                             } else {
@@ -237,7 +243,9 @@ fun ForumPane(
                                 return@collect
                             }
                             if (s.isLoadingMore) return@collect
-                            val atInitialTop = pos.first == 0 && pos.second <= topBarScrollState.maxCollapseOffsetPx.roundToInt()
+                            val maxCollapsePx = topBarScrollState.maxCollapseOffsetPx.roundToInt()
+                            val atInitialTop = (pos.first == 0 && pos.second <= maxCollapsePx) ||
+                                (firstItemZeroOffset != null && (-firstItemZeroOffset) <= maxCollapsePx)
                             if (s.autoLoadMorePaused) {
                                 val anchor = pausedAnchor ?: return@collect
                                 if (atInitialTop || !isScrolledPast(pos, anchor)) return@collect

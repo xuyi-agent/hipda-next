@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -494,6 +495,14 @@ fun ThreadDetailPane(
     var isJumpBarExpanded by isJumpBarExpandedState
     val isMoreMenuExpandedState = remember(args.tid) { mutableStateOf(false) }
     val touchExplorationState = rememberTouchExplorationEnabledState()
+    val topBarForceVisibleState = remember(args.tid, listState, touchExplorationState) {
+        derivedStateOf {
+            val s = latestUiState
+            touchExplorationState.value || s.isLoading || s.pendingScroll != null ||
+                s.floors.isEmpty() || (!listState.canScrollForward && !listState.canScrollBackward)
+        }
+    }
+    val topBarScrollController = rememberScrollHideBarController(args.tid, snapByDirectionOnReducedMotion = true) { !topBarForceVisibleState.value }
     val toolbarForceVisibleState = remember(args.tid, listState, isJumpBarExpandedState, isMoreMenuExpandedState, touchExplorationState) {
         derivedStateOf {
             val s = latestUiState
@@ -557,6 +566,7 @@ fun ThreadDetailPane(
     val onOpenFloorWarning = remember(activeWarningFloorState) { { floor: PostFloor -> activeWarningFloorState.value = floor } }
     val onTopBarScrollToTop = rememberHiScrollToTopAction(listState) {
         anchorController.clearLandingAnchor()
+        topBarScrollController.show()
         toolbarScrollController.show()
     }
     val floorPositionedModifier = remember(anchorController, listState) {
@@ -740,6 +750,19 @@ fun ThreadDetailPane(
         fixedBottomClearance
     }
 
+    val topBarScrollHideEnabled = bodySlot == DetailBodySlot.CONTENT
+    SideEffect {
+        topBarScrollController.syncMaxOffset(
+            if (topBarScrollHideEnabled) with(density) { ThreadDetailTopBarHeight.roundToPx().toFloat() } else 0f,
+        )
+    }
+    LaunchedEffect(topBarScrollController, topBarForceVisibleState) {
+        snapshotFlow { topBarForceVisibleState.value }.distinctUntilChanged().collect { if (it) topBarScrollController.show() }
+    }
+    LaunchedEffect(topBarScrollController, args.tid, args.navSeq, uiState.filter, uiState.resetEpoch, topBarScrollHideEnabled) {
+        if (topBarScrollHideEnabled) topBarScrollController.show()
+    }
+
     val toolbarMounted = !effectiveSuppressBottomGlass && bodySlot == DetailBodySlot.CONTENT
     val floatingShadowElevation = HiTheme.glass.floatingShadowElevation
     SideEffect {
@@ -905,7 +928,9 @@ fun ThreadDetailPane(
                         ) {
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.fillMaxSize().nestedScroll(toolbarScrollController.nestedScrollConnection)
+                                modifier = Modifier.fillMaxSize()
+                                    .nestedScroll(topBarScrollController.nestedScrollConnection)
+                                    .nestedScroll(toolbarScrollController.nestedScrollConnection)
                                     .nestedScroll(pagingNestedScroll).hiGlassSource(detailGlassState).background(cs.background),
                                 contentPadding = PaddingValues(top = topClearance, bottom = effectiveListBottomClearance),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -994,8 +1019,13 @@ fun ThreadDetailPane(
                     glassState = detailGlassState,
                     onBack = onBack,
                     onScrollToTop = if (bodySlot == DetailBodySlot.CONTENT) onTopBarScrollToTop else null,
+                    scrollController = topBarScrollController,
                 )
-                FilterCapsuleBar(uiState.filter, viewModel::clearFilter)
+                FilterCapsuleBar(
+                    filter = uiState.filter,
+                    onClearFilter = viewModel::clearFilter,
+                    modifier = Modifier.graphicsLayer { translationY = -topBarScrollController.hiddenOffsetPx },
+                )
             }
 
             // 严格兄弟节点 3：底部一整条液态玻璃工具条与内联楼层/跳页条（快速回复面板展开或 suppressBottomGlass == true 时整块卸载 HiGlassRegion）

@@ -138,11 +138,17 @@ class ForumTopBarScrollState internal constructor(
 }
 
 @Composable
-fun rememberForumTopBarScrollState(collapsible: Boolean): ForumTopBarScrollState {
+fun rememberForumTopBarScrollState(
+    collapsible: Boolean,
+    includeForumTabs: Boolean = false,
+): ForumTopBarScrollState {
     val scope = rememberHiMotionCoroutineScope()
     val reducedMotion by rememberUpdatedState(HiTheme.isReducedMotion)
     val state = remember(scope) { ForumTopBarScrollState(scope) { reducedMotion } }
-    val maxPx = with(LocalDensity.current) { if (collapsible) FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() else 0f }
+    val maxPx = with(LocalDensity.current) {
+        if (!collapsible) 0f
+        else (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + if (includeForumTabs) FORUM_TAB_ROW_HEIGHT else 0.dp).toPx()
+    }
     SideEffect { state.syncMaxCollapseOffsetPx(maxPx) }
     return state
 }
@@ -181,7 +187,17 @@ fun ForumTopBar(
     val canScrollToTop by remember(scrollState) {
         derivedStateOf { latestIsScrolled() || scrollState.collapseOffsetPx > 0f }
     }
-    val dividerThicknessPx = with(LocalDensity.current) { 0.5.dp.toPx() }
+    val density = LocalDensity.current
+    val dividerThicknessPx = with(density) { 0.5.dp.toPx() }
+    val upperRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+    val tabRowHeightPx = with(density) { FORUM_TAB_ROW_HEIGHT.toPx() }
+    val focusManager = LocalFocusManager.current
+    var tabRowHasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(scrollState, upperRowHeightPx, tabRowHeightPx) {
+        snapshotFlow {
+            tabRowHeightPx > 0f && ((scrollState.collapseOffsetPx - upperRowHeightPx) / tabRowHeightPx).coerceIn(0f, 1f) >= 0.99f
+        }.distinctUntilChanged().collect { if (it && tabRowHasFocus) focusManager.clearFocus() }
+    }
     val topBarHeightRef = remember { floatArrayOf(0f) }
     Box(modifier = modifier.fillMaxWidth().onSizeChanged { topBarHeightRef[0] = it.height.toFloat() }.clipToBounds()) {
         ForumTopBarBackground(glassState, isScrolled, Modifier.matchParentSize().graphicsLayer { translationY = -scrollState.collapseOffsetPx })
@@ -206,7 +222,30 @@ fun ForumTopBar(
                             onSelectSortByPostTime = onSelectSortByPostTime,
                             onScrollToTop = onScrollToTop,
                         )
-                        if (showForumTabs) BalancedForumTabRow(source, followedForums, onSelectSource, onManageForumsClick)
+                        if (showForumTabs) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { tabRowHasFocus = it.hasFocus }
+                                    .focusProperties {
+                                        val hidden = tabRowHeightPx > 0f &&
+                                            ((scrollState.collapseOffsetPx - upperRowHeightPx) / tabRowHeightPx).coerceIn(0f, 1f) >= 0.99f
+                                        canFocus = !hidden
+                                        onEnter = { if (hidden) cancelFocusChange() }
+                                    }
+                                    .focusGroup()
+                                    .graphicsLayer {
+                                        val tabFraction = if (tabRowHeightPx > 0f) {
+                                            ((scrollState.collapseOffsetPx - upperRowHeightPx) / tabRowHeightPx).coerceIn(0f, 1f)
+                                        } else {
+                                            0f
+                                        }
+                                        alpha = (1f - tabFraction).coerceIn(0f, 1f)
+                                    },
+                            ) {
+                                BalancedForumTabRow(source, followedForums, onSelectSource, onManageForumsClick)
+                            }
+                        }
                     }
                 }
             }
@@ -279,10 +318,15 @@ private fun ForumTopBarUpperRow(
     val isFiltered = activeCategory.typeId.isNotEmpty()
     val filterTypeLabel = stringResource(R.string.forum_action_filter_type)
     val categoryMenuItemLabel = if (isFiltered) "$filterTypeLabel · $activeCategoryLabel" else filterTypeLabel
-    val hideUpperRowSemantics by remember(showForumTabs, scrollState) { derivedStateOf { !showForumTabs && scrollState.collapseFraction >= 0.99f } }
+    val upperRowHeightPx = with(LocalDensity.current) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+    val hideUpperRowSemantics by remember(showForumTabs, scrollState, upperRowHeightPx) {
+        derivedStateOf { !showForumTabs && upperRowHeightPx > 0f && (scrollState.collapseOffsetPx / upperRowHeightPx).coerceIn(0f, 1f) >= 0.99f }
+    }
     LaunchedEffect(showCategoryFilter) { if (!showCategoryFilter) categoryMenuExpanded = false }
-    LaunchedEffect(scrollState) {
-        snapshotFlow { scrollState.collapseFraction >= 0.99f }.distinctUntilChanged().collect { if (it && upperRowHasFocus) focusManager.clearFocus() }
+    LaunchedEffect(scrollState, upperRowHeightPx) {
+        snapshotFlow { upperRowHeightPx > 0f && (scrollState.collapseOffsetPx / upperRowHeightPx).coerceIn(0f, 1f) >= 0.99f }
+            .distinctUntilChanged()
+            .collect { if (it && upperRowHasFocus) focusManager.clearFocus() }
     }
 
     HiCappedFontScale {
@@ -294,10 +338,17 @@ private fun ForumTopBarUpperRow(
             Row(
                 modifier = Modifier.fillMaxWidth().height(FORUM_TOP_BAR_TITLE_ROW_HEIGHT)
                     .onFocusChanged { upperRowHasFocus = it.hasFocus }
-                    .focusProperties { val hidden = scrollState.collapseFraction >= 0.99f; canFocus = !hidden; onEnter = { if (hidden) cancelFocusChange() } }
+                    .focusProperties {
+                        val hidden = upperRowHeightPx > 0f && (scrollState.collapseOffsetPx / upperRowHeightPx).coerceIn(0f, 1f) >= 0.99f
+                        canFocus = !hidden
+                        onEnter = { if (hidden) cancelFocusChange() }
+                    }
                     .focusGroup()
                     .then(if (hideUpperRowSemantics) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
-                    .graphicsLayer { alpha = (1f - scrollState.collapseFraction).coerceIn(0f, 1f) }
+                    .graphicsLayer {
+                        val upperFraction = if (upperRowHeightPx > 0f) (scrollState.collapseOffsetPx / upperRowHeightPx).coerceIn(0f, 1f) else 0f
+                        alpha = (1f - upperFraction).coerceIn(0f, 1f)
+                    }
                     .padding(start = startPadding, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

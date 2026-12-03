@@ -404,7 +404,10 @@ fun NextAppRoot(
         threadListZebra = themeConfig.threadListZebra,
     ) {
         SyncHiEdgeToEdge(darkTheme = HiTheme.state.darkTheme || isImageViewerOpen)
-        val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = !currentPaneLayout.isSidebar && settings.forumSwitchStyle == ForumSwitchStyle.TABS)
+        val forumTopBarScrollState = rememberForumTopBarScrollState(
+            collapsible = true,
+            includeForumTabs = !currentPaneLayout.isSidebar && settings.forumSwitchStyle == ForumSwitchStyle.TABS,
+        )
         CompositionLocalProvider(
             LocalHiImageLoader provides (imageLoader ?: LocalHiImageLoader.current),
             LocalPaneSnackbarController provides snackbarController,

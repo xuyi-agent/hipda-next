@@ -143,30 +143,29 @@ class ForumTopBarScrollTest {
             val expandedTopPaddingPx = lazyState.layoutInfo.beforeContentPadding
             val expandedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
             val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
-            assertTrue("展开态 contentPadding(top) 应涵盖完整顶栏高度", expandedTopPaddingPx >= titleRowHeightPx)
+            val totalCollapseHeightPx = with(density) { (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + FORUM_TAB_ROW_HEIGHT).toPx() }
+            assertTrue("展开态 contentPadding(top) 应涵盖完整顶栏高度", expandedTopPaddingPx >= totalCollapseHeightPx)
 
-            // 向下滚动列表以完全折叠上行标题与动作行
+            // 向下滚动列表以完全隐藏标题行与版块标签行
             onNode(verticalScrollMatcher()).performTouchInput {
                 down(center)
                 moveBy(Offset(0f, -touchSlop))
-                moveBy(Offset(0f, -(titleRowHeightPx + 120f)))
+                moveBy(Offset(0f, -(totalCollapseHeightPx + 120f)))
                 advanceEventTime(200L)
                 moveBy(Offset.Zero)
                 up()
             }
             waitForIdle()
 
-            // (a) 上行收起后，版块标签行吸顶且保持可见
+            // (a) 整块顶栏（含上行与版块标签行）完全移出可视裁切区
             val collapsedTabBounds = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot
-            onNodeWithText("今日新帖").assertIsDisplayed()
-            onNodeWithContentDescription("管理版块").assertIsDisplayed()
             assertEquals(
-                "上行完全折叠后标签行应上移恰好等于上行高度并吸顶",
-                expandedTabTop - titleRowHeightPx,
+                "完全折叠后标签行应随整块顶栏上移并隐藏",
+                expandedTabTop - totalCollapseHeightPx,
                 collapsedTabBounds.top,
                 2f,
             )
-            // 上行标题按钮已移出可视裁切区
+            assertTrue("完全折叠后标签行应已移出可视区，实际 bottom=${collapsedTabBounds.bottom}", collapsedTabBounds.bottom <= 1f)
             val collapsedNewThreadBottom = onNodeWithContentDescription("发新帖").fetchSemanticsNode().boundsInRoot.bottom
             assertTrue("完全折叠后上行动作应已收起，实际 bottom=$collapsedNewThreadBottom", collapsedNewThreadBottom <= 1f)
 
@@ -178,11 +177,11 @@ class ForumTopBarScrollTest {
                 collapsedTopPaddingPx,
             )
 
-            // 略微上划立即重新展开上行
+            // 略微上划立即重新展开标题行与版块标签行
             onNode(verticalScrollMatcher()).performTouchInput {
                 down(center)
                 moveBy(Offset(0f, touchSlop))
-                moveBy(Offset(0f, titleRowHeightPx + 40f))
+                moveBy(Offset(0f, totalCollapseHeightPx + 40f))
                 advanceEventTime(200L)
                 moveBy(Offset.Zero)
                 up()
@@ -190,25 +189,28 @@ class ForumTopBarScrollTest {
             waitForIdle()
 
             val reExpandedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
-            assertEquals("略微上划后上行应重新展开，标签行回到原位", expandedTabTop, reExpandedTabTop, 2f)
+            assertEquals("略微上划后顶栏与标签行应重新展开回到原位", expandedTabTop, reExpandedTabTop, 2f)
+            onNodeWithText("今日新帖").assertIsDisplayed()
+            onNodeWithContentDescription("管理版块").assertIsDisplayed()
             onNodeWithContentDescription("发新帖").assertIsDisplayed()
             assertEquals(expandedTopPaddingPx, lazyState.layoutInfo.beforeContentPadding)
 
-            // 折叠态下切换版块标签保持收起（U19）
+            // 折叠态下通过切换数据源保持收起（U19）
             onNode(verticalScrollMatcher()).performTouchInput {
                 down(center)
                 moveBy(Offset(0f, -touchSlop))
-                moveBy(Offset(0f, -(titleRowHeightPx + 120f)))
+                moveBy(Offset(0f, -(totalCollapseHeightPx + 120f)))
                 advanceEventTime(200L)
                 moveBy(Offset.Zero)
                 up()
             }
             waitForIdle()
-            assertEquals(expandedTabTop - titleRowHeightPx, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertEquals(expandedTabTop - totalCollapseHeightPx, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
 
-            onNodeWithText("Buy & Sell").performClick()
+            runOnIdle { activeSource = ForumListSource.Forum(6) }
             waitForIdle()
-            assertEquals("切换版块后上行应保持收起", expandedTabTop - titleRowHeightPx, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertEquals("切换版块后顶栏应保持收起", expandedTabTop - totalCollapseHeightPx, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertTrue(titleRowHeightPx > 0f)
         }
 
     /** 验收 2 (c)：减少动态效果下顶栏上行折叠吸附与展开 0ms 一帧到位，无残留中间态。 */
@@ -234,14 +236,14 @@ class ForumTopBarScrollTest {
         }
         waitForIdle()
 
-        val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+        val totalCollapseHeightPx = with(density) { (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + FORUM_TAB_ROW_HEIGHT).toPx() }
         val expandedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
 
         // 向下拖动 65%（未满 100%）松手：减动效下首帧即吸附至 100% 完全折叠
         onNode(verticalScrollMatcher()).performTouchInput {
             down(center)
             moveBy(Offset(0f, -touchSlop))
-            moveBy(Offset(0f, -(titleRowHeightPx * 0.65f)))
+            moveBy(Offset(0f, -(totalCollapseHeightPx * 0.65f)))
             advanceEventTime(200L)
             moveBy(Offset.Zero)
         }
@@ -254,7 +256,7 @@ class ForumTopBarScrollTest {
             val snappedTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
             assertEquals(
                 "减动效下 > 50% 松手必须一帧到位至完全折叠，无残留中间态",
-                expandedTabTop - titleRowHeightPx,
+                expandedTabTop - totalCollapseHeightPx,
                 snappedTop,
                 1.5f,
             )
@@ -266,7 +268,7 @@ class ForumTopBarScrollTest {
         onNode(verticalScrollMatcher()).performTouchInput {
             down(center)
             moveBy(Offset(0f, touchSlop))
-            moveBy(Offset(0f, titleRowHeightPx * 0.65f))
+            moveBy(Offset(0f, totalCollapseHeightPx * 0.65f))
             advanceEventTime(200L)
             moveBy(Offset.Zero)
         }
@@ -402,7 +404,7 @@ class ForumTopBarScrollTest {
         val lazyState = requireNotNull(listState)
         val runningRecomposers = Recomposer.runningRecomposers.value
         assertTrue("测试环境应存在运行中的 Recomposer 以观察内层重组作用域", runningRecomposers.isNotEmpty())
-        val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
+        val totalCollapseHeightPx = with(density) { (FORUM_TOP_BAR_TITLE_ROW_HEIGHT + FORUM_TAB_ROW_HEIGHT).toPx() }
 
         // 先将列表定位到中段（远离顶部与底部自动续载阈值），让 isScrolled=true 首帧稳定
         runOnIdle { lazyState.requestScrollToItem(index = 6, scrollOffset = 0) }
@@ -488,31 +490,31 @@ class ForumTopBarScrollTest {
             val hostCountBeforeScroll = hostCounter.count
             recording = true
 
-            // 连续 6 步向下拖动折叠上行
+            // 连续 6 步向下拖动折叠整块顶栏
             onNode(verticalScrollMatcher()).performTouchInput {
                 down(center)
                 moveBy(Offset(0f, -touchSlop))
-                repeat(6) { moveBy(Offset(0f, -32f), delayMillis = 16L) }
+                repeat(6) { moveBy(Offset(0f, -40f), delayMillis = 16L) }
                 advanceEventTime(200L)
                 moveBy(Offset.Zero)
                 up()
             }
             waitForIdle()
             val collapsedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
-            assertEquals("中段持续下滑应真正折叠顶栏上行（防止静止假绿）", expandedTabTop - titleRowHeightPx, collapsedTabTop, 2f)
+            assertEquals("中段持续下滑应真正折叠整块顶栏（防止静止假绿）", expandedTabTop - totalCollapseHeightPx, collapsedTabTop, 2f)
 
-            // 连续 6 步向上拖动重新展开上行（停留在中段不触顶）
+            // 连续 6 步向上拖动重新展开整块顶栏（停留在中段不触顶）
             onNode(verticalScrollMatcher()).performTouchInput {
                 down(center)
                 moveBy(Offset(0f, touchSlop))
-                repeat(6) { moveBy(Offset(0f, 32f), delayMillis = 16L) }
+                repeat(6) { moveBy(Offset(0f, 40f), delayMillis = 16L) }
                 advanceEventTime(200L)
                 moveBy(Offset.Zero)
                 up()
             }
             waitForIdle()
             val reExpandedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
-            assertEquals("中段持续上滑应真正恢复顶栏上行展开", expandedTabTop, reExpandedTabTop, 2f)
+            assertEquals("中段持续上滑应真正恢复顶栏展开", expandedTabTop, reExpandedTabTop, 2f)
             assertTrue("整个往返过程应停留在中段避免跨过 (0,0) 临界点", lazyState.firstVisibleItemIndex >= 1)
 
             assertEquals("持续滚动折叠与展开期间 ForumPane 外层宿主不得冗余重组", hostCountBeforeScroll, hostCounter.count)
