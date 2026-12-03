@@ -30,6 +30,36 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 603
         versionName = "0.6.3"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    androidResources {
+        localeFilters += listOf("zh", "zh-rCN")
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "DebugProbesKt.bin",
+                "META-INF/*.version",
+                "META-INF/androidx.*.version",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/DEPENDENCIES",
+                "META-INF/com/android/build/gradle/app-metadata.properties",
+                "kotlin/**/*.kotlin_builtins",
+                "kotlin/**/*.kotlin_metadata",
+            )
+        }
     }
 
     compileOptions {

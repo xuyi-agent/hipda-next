@@ -5,7 +5,7 @@ ksp = "2.3.14"
 compileSdk = "37"
 compileSdkMinor = "1"
 targetSdk = "36"
-minSdk = "26"
+minSdk = "35"
 
 # Jetpack Compose & UI
 androidxAnnotation = "1.10.0"
