@@ -30,12 +30,14 @@ import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.data.update.UpdateController
+import net.jejer.hipda.feature.common.ForumAutoRefreshRequest
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.ForumReselectCommand
 import net.jejer.hipda.feature.common.LoginOverlayMode
 import net.jejer.hipda.feature.common.SettingsGroup
 import net.jejer.hipda.feature.common.SmsConversationArgs
 import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.feature.forum.BUY_AND_SELL_FID
 import net.jejer.hipda.feature.routing.DeepLinkTarget
 import net.jejer.hipda.feature.routing.parseIncomingIntent
 import net.jejer.hipda.service.NotificationScheduler
@@ -47,6 +49,9 @@ import net.jejer.hipda.ui.shell.toShellDestination
 
 /** 已选中「论坛」列表态双击触发刷新的最大时间窗口（毫秒）。 */
 const val FORUM_RESELECT_DOUBLE_TAP_WINDOW_MS: Long = 400L
+
+/** 应用离开超过 4 小时后重新打开时，自动打开 Buy & Sell 版块并刷新滚顶。 */
+const val REOPEN_INACTIVITY_THRESHOLD_MS: Long = 4L * 60L * 60L * 1000L
 
 /** 外部链接/站内跳转异步解析失败或无法识别时发给宿主 Snackbar 的反馈事件。 */
 sealed interface DeepLinkFeedbackEvent {
@@ -110,6 +115,7 @@ class NextAppHostViewModel internal constructor(
     private var nextUserProfileNavId: Long = 0L
     private var lastForumReselectMs: Long? = null
     private var lastAccountUid: Any? = Unit
+    private var forumAutoRefreshSeq: Long = 0L
 
     private val _state = MutableStateFlow(NextAppState())
     val state: StateFlow<NextAppState> = _state.asStateFlow()
@@ -128,6 +134,12 @@ class NextAppHostViewModel internal constructor(
 
     private val _forumReselectCommands = MutableSharedFlow<ForumReselectCommand>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val forumReselectCommands: SharedFlow<ForumReselectCommand> = _forumReselectCommands.asSharedFlow()
+
+    private val _pendingForumAutoRefresh = MutableStateFlow<ForumAutoRefreshRequest?>(null)
+    val pendingForumAutoRefresh: StateFlow<ForumAutoRefreshRequest?> = _pendingForumAutoRefresh.asStateFlow()
+
+    private val _inactivityResetSeq = MutableStateFlow(0L)
+    val inactivityResetSeq: StateFlow<Long> = _inactivityResetSeq.asStateFlow()
 
     init {
         updateController?.autoCheckOnLaunch()
@@ -293,6 +305,7 @@ class NextAppHostViewModel internal constructor(
             handleForumReselect(layoutMode)
             return
         }
+        val switchedForum = nextSource != null && current.activeForumSource != nextSource
         updateReleasingStaleThreads { cur ->
             val changed = cur.selectedSidebarEntry != entry || cur.selectedDestination != entry.toShellDestination()
             val isMineEntry = entry.isMineGroupChild || entry == ShellSidebarEntry.Settings
@@ -305,6 +318,9 @@ class NextAppHostViewModel internal constructor(
                 activeMineSubPage = if (isMineEntry) entry else null,
                 hingeShowingMineMenu = false,
             ).clearDetailIf(changed)
+        }
+        if (switchedForum && nextSource != null) {
+            enqueueForumAutoRefresh(nextSource)
         }
     }
 
@@ -328,6 +344,7 @@ class NextAppHostViewModel internal constructor(
         cancelDeepLinkResolve()
         hasMutatedState = true
         hasUserSelectedForum = true
+        val switchedForum = _state.value.activeForumSource != source
         updateReleasingStaleThreads { cur ->
             val changed = cur.activeForumSource != source || cur.selectedDestination != ShellDestination.Forum
             cur.copy(
@@ -338,6 +355,39 @@ class NextAppHostViewModel internal constructor(
                 hingeShowingMineMenu = false,
             ).clearDetailIf(changed)
         }
+        if (switchedForum) {
+            enqueueForumAutoRefresh(source)
+        }
+    }
+
+    /** 离开应用满 4 小时后重新打开：自动切到 Buy & Sell 版块，清理旧详情/浮层并强制刷新滚至最新首帖。 */
+    fun openBuyAndSellAfterInactivity() {
+        cancelDeepLinkResolve()
+        hasMutatedState = true
+        hasUserSelectedForum = true
+        lastForumReselectMs = null
+        val target = ForumListSource.Forum(BUY_AND_SELL_FID)
+        updateReleasingStaleThreads { cur ->
+            cur.copy(
+                selectedDestination = ShellDestination.Forum,
+                selectedSidebarEntry = target.toSidebarEntry(),
+                activeForumSource = target,
+                activeMineSubPage = null,
+                hingeShowingMineMenu = false,
+                isSettingsDetailOpen = false,
+                loginOverlayMode = null,
+            ).clearDetailIf(true)
+        }
+        _inactivityResetSeq.update { it + 1L }
+        enqueueForumAutoRefresh(target)
+    }
+
+    fun consumeForumAutoRefresh(id: Long) {
+        _pendingForumAutoRefresh.update { cur -> if (cur?.id == id) null else cur }
+    }
+
+    private fun enqueueForumAutoRefresh(source: ForumListSource) {
+        _pendingForumAutoRefresh.value = ForumAutoRefreshRequest(id = ++forumAutoRefreshSeq, source = source)
     }
 
     /** 导航至「设置」并直达指定分组（例如论坛/侧栏「管理版块」直达 [SettingsGroup.ForumAndPost]，单栏自动进入分组详情）。 */

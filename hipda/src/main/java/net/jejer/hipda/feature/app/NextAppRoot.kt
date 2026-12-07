@@ -150,6 +150,8 @@ fun NextAppRoot(
     remember(hostViewModel) { hostViewModel.restoreSavedStateIfFresh(savedAppState); true }
     val appState by hostViewModel.state.collectAsStateWithLifecycle()
     val showReleaseNotesPrompt by hostViewModel.showReleaseNotesPrompt.collectAsStateWithLifecycle()
+    val pendingForumAutoRefresh by hostViewModel.pendingForumAutoRefresh.collectAsStateWithLifecycle()
+    val inactivityResetSeq by hostViewModel.inactivityResetSeq.collectAsStateWithLifecycle()
     SideEffect {
         if (savedAppState != appState) savedAppState = appState
         hostViewModel.syncAccountUid(account?.uid)
@@ -341,6 +343,9 @@ fun NextAppRoot(
     }
     var latestBottomPaddingDp by remember { mutableStateOf(0.dp) }
     var activeImageViewerArgs by remember { mutableStateOf<ImageViewerLaunchArgs?>(null) }
+    LaunchedEffect(inactivityResetSeq) {
+        if (inactivityResetSeq > 0L) activeImageViewerArgs = null
+    }
     val imageViewerBoundsRegistry = remember { ImageViewerBoundsRegistry() }
     val navBarsBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imageViewerArgs = activeImageViewerArgs
@@ -496,6 +501,8 @@ fun NextAppRoot(
                                 viewModel = forumViewModel,
                                 topBarScrollState = forumTopBarScrollState,
                                 reselectCommands = if (destination == appState.selectedDestination) hostViewModel.forumReselectCommands else emptyFlow(),
+                                autoRefreshRequest = if (destination == appState.selectedDestination) pendingForumAutoRefresh else null,
+                                onConsumeAutoRefresh = hostViewModel::consumeForumAutoRefresh,
                             )
                         },
                         detailContent = { args, chromeSpec, padding, listState, onBack ->

@@ -44,6 +44,7 @@ data class ForumUiState(
     val selectedTypeId: String? = null,
     val referenceDate: LocalDate = LocalDate.EPOCH,
     val autoLoadMorePaused: Boolean = false,
+    val scrollToTopSeq: Long = 0L,
 )
 
 private data class TodayNewState(
@@ -63,6 +64,7 @@ private data class AuthSessionKey(val uid: String?, val lastLoginAt: Long?, val 
 
 private data class ForumAuxState(
     val newThreadsBySource: Map<ForumListSource, Int> = emptyMap(),
+    val scrollToTopSeqBySource: Map<ForumListSource, Long> = emptyMap(),
     val authGeneration: Int = 0,
     val uidGeneration: Int = 0,
     val queryUidGenerations: Map<ThreadListQuery, Int> = emptyMap(),
@@ -115,7 +117,7 @@ class ForumViewModel internal constructor(
                     val loading = tn.isLoading || (!tn.hasLoadedOnce && items.isEmpty() && tn.error == null)
                     val isRefreshing = tn.isLoading && items.isNotEmpty()
                     val paused = tn.autoLoadMorePaused && tn.hasMore && !loading && !isRefreshing && !tn.isLoadingMore && tn.error == null
-                    ForumUiState(src, s.followedForums, false, items, loading && items.isEmpty(), isRefreshing, tn.isLoadingMore, tn.hasMore, aux.newThreadsBySource[src] ?: 0, tn.error, tn.challengeFailure, ch, null, aux.referenceDate, paused)
+                    ForumUiState(src, s.followedForums, false, items, loading && items.isEmpty(), isRefreshing, tn.isLoadingMore, tn.hasMore, aux.newThreadsBySource[src] ?: 0, tn.error, tn.challengeFailure, ch, null, aux.referenceDate, paused, aux.scrollToTopSeqBySource[src] ?: 0L)
                 }
                 is ForumListSource.Forum -> {
                     val q = ThreadListQuery(fid = src.fid, sortByPostTime = s.isSortByPostTime(src.fid), typeId = typeId)
@@ -130,7 +132,7 @@ class ForumViewModel internal constructor(
                         val isLoadingMore = load.isLoadingMore || q in aux.activeLoadMoreQueries
                         val hasMore = !staleUidCache && load.hasMore
                         val paused = hasMore && !loading && !isRefreshing && !isLoadingMore && err == null && load.stopReason == ThreadListBackfillStopReason.SAFETY_LIMIT_REACHED
-                        ForumUiState(src, s.followedForums, load.query.sortByPostTime ?: s.isSortByPostTime(src.fid), visibleItems, loading && visibleItems.isEmpty(), isRefreshing, isLoadingMore, hasMore, aux.newThreadsBySource[src] ?: 0, err?.let(UiErrorMapper::map), cf, ch, typeId, aux.referenceDate, paused)
+                        ForumUiState(src, s.followedForums, load.query.sortByPostTime ?: s.isSortByPostTime(src.fid), visibleItems, loading && visibleItems.isEmpty(), isRefreshing, isLoadingMore, hasMore, aux.newThreadsBySource[src] ?: 0, err?.let(UiErrorMapper::map), cf, ch, typeId, aux.referenceDate, paused, aux.scrollToTopSeqBySource[src] ?: 0L)
                     }
                 }
             }
@@ -183,6 +185,18 @@ class ForumViewModel internal constructor(
     }
 
     fun bindSource(source: ForumListSource) { if (activeSource.value != source) { syncReferenceDate(); activeSource.value = source } }
+
+    /** 切版块或 4 小时重开后强制刷新目标版块（单次请求不重复触发），刷新完成后递增 [ForumUiState.scrollToTopSeq] 以滚回最新首帖。 */
+    fun forceRefreshSource(source: ForumListSource) {
+        syncReferenceDate()
+        clearNewThreadsCount(source)
+        when (source) {
+            ForumListSource.TodayNew -> todayNewInitialized = true
+            is ForumListSource.Forum -> initializedQueries.add(forumQuery(source.fid))
+        }
+        activeSource.value = source
+        refreshInternal(AccessPriority.UserBlocking, computeDiff = false, scrollToTopOnComplete = true)
+    }
 
     internal fun armSwipeHandoff(targetSource: ForumListSource, enterFromSign: Float) { pendingSwipeHandoff = ForumSwipeHandoff(targetSource, enterFromSign) }
     internal fun consumeSwipeHandoff(source: ForumListSource): Float? = pendingSwipeHandoff?.also { pendingSwipeHandoff = null }?.takeIf { it.targetSource == source }?.enterFromSign
@@ -249,7 +263,7 @@ class ForumViewModel internal constructor(
 
     fun dismissNewThreadsPill() = clearNewThreadsCount(activeSource.value)
 
-    private fun refreshInternal(priority: AccessPriority, computeDiff: Boolean) {
+    private fun refreshInternal(priority: AccessPriority, computeDiff: Boolean, scrollToTopOnComplete: Boolean = false) {
         syncReferenceDate()
         val src = activeSource.value
         val previous = if (computeDiff) uiState.value.takeIf { it.source == src }?.items.orEmpty() else emptyList()
@@ -257,25 +271,41 @@ class ForumViewModel internal constructor(
         activeRefreshJob = when (src) {
             ForumListSource.TodayNew -> {
                 todayNewInitialized = true
-                viewModelScope.launch { loadTodayNew(1, false, priority, previous) }
+                viewModelScope.launch { loadTodayNew(1, false, priority, previous, scrollToTopOnComplete) }
             }
             is ForumListSource.Forum -> {
                 val q = forumQuery(src.fid)
                 initializedQueries.add(q)
-                viewModelScope.launch { executeForumRefresh(src, q, priority, previous) }
+                viewModelScope.launch { executeForumRefresh(src, q, priority, previous, scrollToTopOnComplete) }
             }
         }
     }
 
-    private suspend fun executeForumRefresh(src: ForumListSource.Forum, query: ThreadListQuery, priority: AccessPriority, diffPrevious: List<ThreadListItem>) {
+    private suspend fun executeForumRefresh(
+        src: ForumListSource.Forum,
+        query: ThreadListQuery,
+        priority: AccessPriority,
+        diffPrevious: List<ThreadListItem>,
+        scrollToTopOnComplete: Boolean = false,
+    ) {
         syncReferenceDate()
         val snap = auxState.value
         val result = threadListRepository.refresh(query, priority = priority)
         if (auxState.value.authGeneration != snap.authGeneration) return
         when (result) {
             is ThreadListBatchResult -> {
-                val newCount = computeTopNewThreadsCount(diffPrevious, result.items)
-                auxState.update { it.copy(queryUidGenerations = it.queryUidGenerations + (query to snap.uidGeneration), newThreadsBySource = it.newThreadsBySource + (src to newCount)) }
+                val newCount = if (scrollToTopOnComplete) 0 else computeTopNewThreadsCount(diffPrevious, result.items)
+                auxState.update {
+                    it.copy(
+                        queryUidGenerations = it.queryUidGenerations + (query to snap.uidGeneration),
+                        newThreadsBySource = it.newThreadsBySource + (src to newCount),
+                        scrollToTopSeqBySource = if (scrollToTopOnComplete) {
+                            it.scrollToTopSeqBySource + (src to ((it.scrollToTopSeqBySource[src] ?: 0L) + 1L))
+                        } else {
+                            it.scrollToTopSeqBySource
+                        },
+                    )
+                }
             }
             is ThreadListError -> {
                 if (diffPrevious.isNotEmpty() && result !is ThreadListError.AuthRequired) _refreshErrors.tryEmit(UiErrorMapper.map(result))
@@ -283,7 +313,13 @@ class ForumViewModel internal constructor(
         }
     }
 
-    private suspend fun loadTodayNew(page: Int, append: Boolean, priority: AccessPriority, diffPrevious: List<ThreadListItem>) {
+    private suspend fun loadTodayNew(
+        page: Int,
+        append: Boolean,
+        priority: AccessPriority,
+        diffPrevious: List<ThreadListItem>,
+        scrollToTopOnComplete: Boolean = false,
+    ) {
         syncReferenceDate()
         val gen = auxState.value.authGeneration
         val prevVisibleCount = if (append) todayNewItems.first().size else 0
@@ -300,8 +336,17 @@ class ForumViewModel internal constructor(
                     cur.copy(rawThreads = merged, page = res.page, searchId = if (append) (res.searchId ?: cur.searchId) else res.searchId, hasMore = res.hasNextPage, hasLoadedOnce = true, isLoading = false, isLoadingMore = false, autoLoadMorePaused = stalledAppend)
                 }
                 if (!append) {
-                    val newCount = if (diffPrevious.isEmpty()) 0 else computeTopNewThreadsCount(diffPrevious, todayNewItems.first())
-                    auxState.update { it.copy(newThreadsBySource = it.newThreadsBySource + (ForumListSource.TodayNew to newCount)) }
+                    val newCount = if (scrollToTopOnComplete || diffPrevious.isEmpty()) 0 else computeTopNewThreadsCount(diffPrevious, todayNewItems.first())
+                    auxState.update {
+                        it.copy(
+                            newThreadsBySource = it.newThreadsBySource + (ForumListSource.TodayNew to newCount),
+                            scrollToTopSeqBySource = if (scrollToTopOnComplete) {
+                                it.scrollToTopSeqBySource + (ForumListSource.TodayNew to ((it.scrollToTopSeqBySource[ForumListSource.TodayNew] ?: 0L) + 1L))
+                            } else {
+                                it.scrollToTopSeqBySource
+                            },
+                        )
+                    }
                 }
             }
             is SearchError -> {

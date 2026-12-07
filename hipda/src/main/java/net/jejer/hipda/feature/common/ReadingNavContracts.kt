@@ -44,6 +44,13 @@ sealed interface ForumReselectCommand {
     data object ScrollToTopAndRefresh : ForumReselectCommand
 }
 
+/** 切版块或离开超 4 小时重开后，通知列表面板强制刷新并滚回最新首帖的一次性请求。 */
+@Immutable
+data class ForumAutoRefreshRequest(
+    val id: Long,
+    val source: ForumListSource,
+)
+
 @Immutable
 data class ThreadNavArgs(
     val tid: String,

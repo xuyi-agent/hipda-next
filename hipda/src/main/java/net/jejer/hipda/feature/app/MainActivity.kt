@@ -70,12 +70,20 @@ class MainActivity : ComponentActivity() {
         ViewModelProvider(this)[NextAppHostViewModel::class.java]
     }
 
+    private val reopenPrefs by lazy(LazyThreadSafetyMode.NONE) {
+        getSharedPreferences(PREFS_REOPEN_STATE, Context.MODE_PRIVATE)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyHiEdgeToEdge(darkTheme = isSystemNightModeActive())
-        if (savedInstanceState == null && !isLaunchedFromHistory(intent)) {
-            sanitizeIncomingIntent(intent)?.let(hostViewModel::submitIncomingIntent)
+        val sanitizedLaunchIntent = if (savedInstanceState == null && !isLaunchedFromHistory(intent)) {
+            sanitizeIncomingIntent(intent)
+        } else {
+            null
         }
+        sanitizedLaunchIntent?.let(hostViewModel::submitIncomingIntent)
+        checkReopenAfterInactivity(ignoreIfExplicitTarget = hasExplicitLaunchTarget(sanitizedLaunchIntent))
         bindForegroundUnreadPolling(authRepository, hostViewModel, foregroundUnreadPoller)
         setContent {
             NextAppRoot(
@@ -96,13 +104,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        checkReopenAfterInactivity(ignoreIfExplicitTarget = false)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            reopenPrefs.edit().putLong(KEY_LAST_BACKGROUND_MS, System.currentTimeMillis()).apply()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         sanitizeIncomingIntent(intent)?.let(hostViewModel::submitIncomingIntent)
     }
 
+    private fun checkReopenAfterInactivity(ignoreIfExplicitTarget: Boolean) {
+        val lastBackgroundMs = reopenPrefs.getLong(KEY_LAST_BACKGROUND_MS, 0L)
+        if (lastBackgroundMs <= 0L) return
+        reopenPrefs.edit().remove(KEY_LAST_BACKGROUND_MS).apply()
+        if (ignoreIfExplicitTarget) return
+        val elapsedMs = System.currentTimeMillis() - lastBackgroundMs
+        if (elapsedMs >= REOPEN_INACTIVITY_THRESHOLD_MS) {
+            hostViewModel.openBuyAndSellAfterInactivity()
+        }
+    }
+
+    private fun hasExplicitLaunchTarget(raw: Intent?): Boolean {
+        if (raw == null) return false
+        if (raw.action == AppIntentConstants.INTENT_NOTIFICATION) return true
+        if (raw.data != null) return true
+        val explicitUrl = runCatching { raw.getStringExtra(EXTRA_DEEP_LINK_URL) }.getOrNull()
+        return !explicitUrl.isNullOrBlank()
+    }
+
     companion object {
+        private const val PREFS_REOPEN_STATE = "app_reopen_state"
+        private const val KEY_LAST_BACKGROUND_MS = "last_background_ms"
         fun createNotificationIntent(
             context: Context,
             smsCount: Int = 0,

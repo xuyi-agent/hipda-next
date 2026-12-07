@@ -80,10 +80,33 @@ fun ForumPane(
         includeForumTabs = chromeSpec.showForumTabs,
     ),
     reselectCommands: Flow<ForumReselectCommand> = emptyFlow(),
+    autoRefreshRequest: ForumAutoRefreshRequest? = null,
+    onConsumeAutoRefresh: (Long) -> Unit = {},
 ) {
-    LaunchedEffect(source) { viewModel.bindSource(source) }
+    val latestOnConsumeAutoRefresh by rememberUpdatedState(onConsumeAutoRefresh)
     val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
     val sourceMatched = uiState.source == source
+    var lastHandledScrollToTopSeq by remember(source, listState) {
+        mutableLongStateOf(if (sourceMatched) uiState.scrollToTopSeq else 0L)
+    }
+    LaunchedEffect(source, autoRefreshRequest) {
+        val req = autoRefreshRequest
+        if (req != null && req.source == source) {
+            latestOnConsumeAutoRefresh(req.id)
+            topBarScrollState.expand()
+            listState.scrollToItem(0, 0)
+            viewModel.forceRefreshSource(source)
+        } else {
+            viewModel.bindSource(source)
+        }
+    }
+    LaunchedEffect(source, listState, sourceMatched, uiState.scrollToTopSeq) {
+        if (sourceMatched && uiState.scrollToTopSeq > lastHandledScrollToTopSeq) {
+            lastHandledScrollToTopSeq = uiState.scrollToTopSeq
+            topBarScrollState.expand()
+            listState.scrollToItem(0, 0)
+        }
+    }
     val headerTitle = when (source) {
         ForumListSource.TodayNew -> stringResource(R.string.shell_sidebar_today_new)
         is ForumListSource.Forum -> ForumMetadataRegistry.resolve(source.fid).fullName
@@ -104,7 +127,9 @@ fun ForumPane(
     val canAlignList = sourceMatched && uiState.items.isNotEmpty()
     val pendingCollapseAlign = remember(source, listState, topBarScrollState) { booleanArrayOf(true) }
     SideEffect {
-        if (canAlignList && pendingCollapseAlign[0]) {
+        if (autoRefreshRequest?.source == source) {
+            pendingCollapseAlign[0] = false
+        } else if (canAlignList && pendingCollapseAlign[0]) {
             pendingCollapseAlign[0] = false
             val collapsePx = Snapshot.withoutReadObservation { topBarScrollState.collapseOffsetPx }.roundToInt()
             if (collapsePx > 0) {
@@ -186,7 +211,6 @@ fun ForumPane(
                 getNeighbor = { step -> adjacentForumSource(source, latestFollowed, step) },
                 onCommitSwitch = { neighbor, enterSign ->
                     if (enterSign != 0f) viewModel.armSwipeHandoff(neighbor, enterSign) else viewModel.clearSwipeHandoff()
-                    viewModel.bindSource(neighbor)
                     latestOnSelectSource(neighbor)
                 },
             ).graphicsLayer { translationX = swipeState.offsetPx }
