@@ -28,8 +28,8 @@ android {
         applicationId = "net.jejer.hipda.pascal"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 605
-        versionName = "0.6.5"
+        versionCode = 606
+        versionName = "0.6.6"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

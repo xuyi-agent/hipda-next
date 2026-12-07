@@ -1,5 +1,7 @@
 package net.jejer.hipda.parser.threadlist
 
+import java.util.Collections
+import java.util.IdentityHashMap
 import net.jejer.hipda.parser.common.DiscuzCommonParser
 import net.jejer.hipda.parser.common.DiscuzStyleParser
 import net.jejer.hipda.parser.common.DiscuzTextDecoder
@@ -18,6 +20,7 @@ import org.jsoup.nodes.Element
 object ThreadListParser {
 
     private const val STICKY_SRC_MARKER = "/pin_"
+    private const val STICKY_TBODY_ID_PREFIX = "stickthread_"
     private const val NEW_SRC_MARKER = "new"
     private const val POLL_SRC_MARKER = "/poll"
     private const val ATTACH_IMAGE_SUFFIX = "image_s.gif"
@@ -31,10 +34,11 @@ object ThreadListParser {
         val (page, lastPage) = parsePagination(doc)
         val tbodies = doc.select("tbody[id]")
         val hasThreadRows = tbodies.isNotEmpty()
+        val stickyZoneTbodies = collectStickyZoneTbodies(doc)
 
         val threads = buildList {
             for (tbody in tbodies) {
-                parseThreadRow(tbody, avatarBaseUrl)?.let(::add)
+                parseThreadRow(tbody, avatarBaseUrl, inStickyZone = tbody in stickyZoneTbodies)?.let(::add)
             }
         }
 
@@ -47,9 +51,36 @@ object ThreadListParser {
         )
     }
 
-    private fun parseThreadRow(tbody: Element, avatarBaseUrl: String?): ThreadSummary? {
+    private fun collectStickyZoneTbodies(doc: Document): Set<Element> {
+        val stickyTbodies = Collections.newSetFromMap(IdentityHashMap<Element, Boolean>())
+        for (table in doc.select("table")) {
+            val childTbodies = table.children().filter { it.tagName().equals("tbody", ignoreCase = true) }
+            val separatorIndex = childTbodies.indexOfFirst(::isStickySeparator)
+            if (separatorIndex > 0) {
+                for (i in 0 until separatorIndex) {
+                    val candidate = childTbodies[i]
+                    if (candidate.hasAttr("id")) {
+                        stickyTbodies.add(candidate)
+                    }
+                }
+            }
+        }
+        return stickyTbodies
+    }
+
+    private fun isStickySeparator(tbody: Element): Boolean {
+        if (tbody.id().equals("separatorline", ignoreCase = true)) return true
+        val subjectTh = tbody.firstMatch("th.subject") ?: return false
+        if (subjectTh.firstMatch("span a") != null) return false
+        val text = subjectTh.text().trim()
+        return text == "版块主题" || text == "普通主题"
+    }
+
+    private fun parseThreadRow(tbody: Element, avatarBaseUrl: String?, inStickyZone: Boolean): ThreadSummary? {
         val folderImgSrc = tbody.firstMatch("td.folder")?.firstMatch("img")?.attr("src").orEmpty()
-        val isSticky = folderImgSrc.contains(STICKY_SRC_MARKER)
+        val isSticky = inStickyZone ||
+            folderImgSrc.contains(STICKY_SRC_MARKER) ||
+            tbody.id().startsWith(STICKY_TBODY_ID_PREFIX, ignoreCase = true)
         val isNew = folderImgSrc.contains(NEW_SRC_MARKER)
 
         val isPoll = tbody.firstMatch("td.icon")

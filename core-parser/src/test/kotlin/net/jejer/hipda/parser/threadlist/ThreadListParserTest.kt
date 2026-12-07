@@ -32,7 +32,7 @@ class ThreadListParserTest {
         assertEquals("#EE1B2E", first.titleColor)
         assertTrue(first.isTitleBold)
         assertNull(first.typeName)
-        assertFalse(first.isSticky)
+        assertTrue(first.isSticky)
         assertFalse(first.isNew)
         assertFalse(first.isPoll)
         assertEquals("4d4y", first.author)
@@ -54,9 +54,11 @@ class ThreadListParserTest {
         assertFalse(appleThread.isTitleBold)
 
         val multipageThread = p1.threads.first { it.tid == "2602293" }
+        assertTrue(multipageThread.isSticky)
         assertEquals(10, multipageThread.maxPage)
         assertEquals("#EE1B2E", multipageThread.titleColor)
         assertTrue(multipageThread.isTitleBold)
+        assertFalse(p1.threads[2].isSticky)
         listOf("3477742", "3471467", "3477547").forEach { greenTid ->
             val greenThread = p1.threads.first { it.tid == greenTid }
             assertEquals("#3C9D40", greenThread.titleColor, "tid=$greenTid should parse #3C9D40")
