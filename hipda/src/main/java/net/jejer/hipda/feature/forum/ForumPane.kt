@@ -86,25 +86,54 @@ fun ForumPane(
     val latestOnConsumeAutoRefresh by rememberUpdatedState(onConsumeAutoRefresh)
     val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
     val sourceMatched = uiState.source == source
+    var handledAutoRefreshId by remember(source, listState) { mutableLongStateOf(0L) }
+    var pendingInitialScrollToTop by remember(source, listState) { mutableStateOf(false) }
     var lastHandledScrollToTopSeq by remember(source, listState) {
         mutableLongStateOf(if (sourceMatched) uiState.scrollToTopSeq else 0L)
     }
-    LaunchedEffect(source, autoRefreshRequest) {
+    LaunchedEffect(source, autoRefreshRequest?.id) {
         val req = autoRefreshRequest
-        if (req != null && req.source == source) {
-            latestOnConsumeAutoRefresh(req.id)
+        if (req != null && req.source == source && req.id != handledAutoRefreshId) {
+            handledAutoRefreshId = req.id
+            pendingInitialScrollToTop = true
             topBarScrollState.expand()
-            listState.scrollToItem(0, 0)
+            listState.requestScrollToItem(0, 0)
             viewModel.forceRefreshSource(source)
+            latestOnConsumeAutoRefresh(req.id)
         } else {
             viewModel.bindSource(source)
         }
     }
-    LaunchedEffect(source, listState, sourceMatched, uiState.scrollToTopSeq) {
-        if (sourceMatched && uiState.scrollToTopSeq > lastHandledScrollToTopSeq) {
-            lastHandledScrollToTopSeq = uiState.scrollToTopSeq
+    LaunchedEffect(source, listState, sourceMatched, pendingInitialScrollToTop, uiState.items.isNotEmpty()) {
+        if (pendingInitialScrollToTop && sourceMatched && uiState.items.isNotEmpty()) {
             topBarScrollState.expand()
             listState.scrollToItem(0, 0)
+            pendingInitialScrollToTop = false
+        }
+    }
+    LaunchedEffect(
+        source,
+        listState,
+        sourceMatched,
+        uiState.scrollToTopSeq,
+        uiState.isLoading,
+        uiState.isRefreshing,
+        uiState.items.isNotEmpty(),
+    ) {
+        if (
+            sourceMatched &&
+            !uiState.isLoading &&
+            !uiState.isRefreshing &&
+            uiState.items.isNotEmpty() &&
+            uiState.scrollToTopSeq > lastHandledScrollToTopSeq
+        ) {
+            topBarScrollState.expand()
+            listState.scrollToItem(0, 0)
+            withFrameNanos { }
+            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                listState.scrollToItem(0, 0)
+            }
+            lastHandledScrollToTopSeq = uiState.scrollToTopSeq
         }
     }
     val headerTitle = when (source) {
@@ -127,7 +156,7 @@ fun ForumPane(
     val canAlignList = sourceMatched && uiState.items.isNotEmpty()
     val pendingCollapseAlign = remember(source, listState, topBarScrollState) { booleanArrayOf(true) }
     SideEffect {
-        if (autoRefreshRequest?.source == source) {
+        if (autoRefreshRequest?.source == source || pendingInitialScrollToTop) {
             pendingCollapseAlign[0] = false
         } else if (canAlignList && pendingCollapseAlign[0]) {
             pendingCollapseAlign[0] = false

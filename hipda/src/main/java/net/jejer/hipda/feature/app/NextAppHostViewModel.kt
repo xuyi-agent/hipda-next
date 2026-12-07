@@ -306,6 +306,9 @@ class NextAppHostViewModel internal constructor(
             return
         }
         val switchedForum = nextSource != null && current.activeForumSource != nextSource
+        if (switchedForum && nextSource != null) {
+            enqueueForumAutoRefresh(nextSource)
+        }
         updateReleasingStaleThreads { cur ->
             val changed = cur.selectedSidebarEntry != entry || cur.selectedDestination != entry.toShellDestination()
             val isMineEntry = entry.isMineGroupChild || entry == ShellSidebarEntry.Settings
@@ -318,9 +321,6 @@ class NextAppHostViewModel internal constructor(
                 activeMineSubPage = if (isMineEntry) entry else null,
                 hingeShowingMineMenu = false,
             ).clearDetailIf(changed)
-        }
-        if (switchedForum && nextSource != null) {
-            enqueueForumAutoRefresh(nextSource)
         }
     }
 
@@ -345,6 +345,9 @@ class NextAppHostViewModel internal constructor(
         hasMutatedState = true
         hasUserSelectedForum = true
         val switchedForum = _state.value.activeForumSource != source
+        if (switchedForum) {
+            enqueueForumAutoRefresh(source)
+        }
         updateReleasingStaleThreads { cur ->
             val changed = cur.activeForumSource != source || cur.selectedDestination != ShellDestination.Forum
             cur.copy(
@@ -355,9 +358,6 @@ class NextAppHostViewModel internal constructor(
                 hingeShowingMineMenu = false,
             ).clearDetailIf(changed)
         }
-        if (switchedForum) {
-            enqueueForumAutoRefresh(source)
-        }
     }
 
     /** 离开应用满 4 小时后重新打开：自动切到 Buy & Sell 版块，清理旧详情/浮层并强制刷新滚至最新首帖。 */
@@ -367,6 +367,7 @@ class NextAppHostViewModel internal constructor(
         hasUserSelectedForum = true
         lastForumReselectMs = null
         val target = ForumListSource.Forum(BUY_AND_SELL_FID)
+        enqueueForumAutoRefresh(target)
         updateReleasingStaleThreads { cur ->
             cur.copy(
                 selectedDestination = ShellDestination.Forum,
@@ -379,7 +380,6 @@ class NextAppHostViewModel internal constructor(
             ).clearDetailIf(true)
         }
         _inactivityResetSeq.update { it + 1L }
-        enqueueForumAutoRefresh(target)
     }
 
     fun consumeForumAutoRefresh(id: Long) {
