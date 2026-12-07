@@ -61,31 +61,32 @@ jobs:
       - name: Build slim release APK
         run: ./gradlew :hipda:assembleRelease --stacktrace
 
-      - name: Sign release APK for direct installation
+      - name: Sign release APK with fixed keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.PASCAL_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.PASCAL_STORE_PASSWORD }}
         run: |
           set -euo pipefail
           BUILD_TOOLS_DIR=$(ls -1d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          KS="$RUNNER_TEMP/fork-release.keystore"
-          keytool -genkeypair -v \
-            -keystore "$KS" \
-            -storepass android \
-            -keypass android \
-            -alias hipda-fork \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Pascal Fork,O=Fork,C=CN"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ]; then
+            KS="$RUNNER_TEMP/pascal-secret.p12"
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
+            KS_PASS="$STORE_PASSWORD"
+          else
+            KS="hipda/pascal-signing.p12"
+            KS_PASS="pascal"
+          fi
           "$BUILD_TOOLS_DIR/zipalign" -f -p 4 \
             hipda/build/outputs/apk/release/hipda-ng-release.apk \
             "$RUNNER_TEMP/aligned.apk"
           "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks "$KS" \
-            --ks-pass pass:android \
-            --ks-key-alias hipda-fork \
-            --key-pass pass:android \
+            --ks-type PKCS12 \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KS_PASS" \
             --out pascal-x8s-release.apk \
             "$RUNNER_TEMP/aligned.apk"
-          rm -f "$KS" "$RUNNER_TEMP/aligned.apk"
+          rm -f "$RUNNER_TEMP/pascal-secret.p12" "$RUNNER_TEMP/aligned.apk"
           "$BUILD_TOOLS_DIR/apksigner" verify --print-certs pascal-x8s-release.apk
           ls -lh pascal-x8s-release.apk
           echo "=== Top 15 largest APK entries (compressed) ==="
